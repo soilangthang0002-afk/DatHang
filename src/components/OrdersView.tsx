@@ -9,7 +9,7 @@ import {
 import React, {useMemo, useState} from 'react';
 import type {Order, OrderStatus, Supplier} from '../types/models';
 import {formatVNWeekdayAndDate} from '../utils/dateUtils';
-import {formatQuantityNumber} from '../utils/messageFormatter';
+import {formatQuantityNumber, getVisibleOrderItems} from '../utils/messageFormatter';
 
 interface OrdersViewProps {
   suppliers: Supplier[];
@@ -46,6 +46,8 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
   const filteredOrders = useMemo(() => {
     return orders
       .filter((o) => {
+        // Skip empty draft shells that only hold excludedProductIds with no ordered items
+        if (o.status === 'draft' && getVisibleOrderItems(o).length === 0) return false;
         if (filterSupplierId !== 'all' && o.supplierId !== filterSupplierId) return false;
         if (filterStatus !== 'all' && o.status !== filterStatus) return false;
         if (filterDate && o.deliveryDate !== filterDate) return false;
@@ -55,7 +57,10 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
   }, [orders, filterSupplierId, filterStatus, filterDate]);
 
   const selectedOrders = useMemo(
-    () => orders.filter((o) => selectedOrderIds.includes(o.id)),
+    () =>
+      orders.filter(
+        (o) => selectedOrderIds.includes(o.id) && getVisibleOrderItems(o).length > 0,
+      ),
     [orders, selectedOrderIds],
   );
 
@@ -122,12 +127,14 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
               </>
             ) : (
               filterSupplierId !== 'all' &&
-              filteredOrders.filter((o) => o.items.length > 0).length >= 2 && (
+              filteredOrders.filter((o) => getVisibleOrderItems(o).length > 0).length >= 2 && (
                 <button
                   type="button"
                   onClick={() => {
                     const sup = supplierMap.get(filterSupplierId);
-                    const exportable = filteredOrders.filter((o) => o.items.length > 0);
+                    const exportable = filteredOrders.filter(
+                      (o) => getVisibleOrderItems(o).length > 0,
+                    );
                     if (sup && exportable.length >= 2) {
                       onOpenExportModal(sup, exportable);
                     }
@@ -136,7 +143,7 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
                 >
                   <Send className="h-4 w-4" />
                   <span>
-                    Gộp {filteredOrders.filter((o) => o.items.length > 0).length} ngày thành 1 tin
+                    Gộp {filteredOrders.filter((o) => getVisibleOrderItems(o).length > 0).length} ngày thành 1 tin
                   </span>
                 </button>
               )
@@ -210,6 +217,7 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {filteredOrders.map((order) => {
             const supplier = supplierMap.get(order.supplierId);
+            const visibleItems = getVisibleOrderItems(order);
             const isChecked = selectedOrderIds.includes(order.id);
             const isSameGroupOrEmpty =
               !multiSelectSupplierId || multiSelectSupplierId === order.supplierId;
@@ -256,7 +264,7 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
                             {getStatusText(order.status)}
                           </span>
                           <span aria-hidden="true">·</span>
-                          <span className="tabular-nums">{order.items.length} món</span>
+                          <span className="tabular-nums">{visibleItems.length} món</span>
                         </div>
                       </div>
                     </button>
@@ -264,7 +272,7 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
 
                   {/* Snapshot items */}
                   <ul className="border-t border-slate-100 pt-2.5 space-y-1.5 text-sm text-slate-700">
-                    {order.items.map((item) => (
+                    {visibleItems.map((item) => (
                       <li
                         key={item.productId}
                         className="flex items-baseline justify-between gap-3"
@@ -298,7 +306,7 @@ export const OrdersView: React.FC<OrdersViewProps> = ({
                     <span>Sửa đơn</span>
                   </button>
 
-                  {supplier && order.items.length > 0 && (
+                  {supplier && visibleItems.length > 0 && (
                     <button
                       type="button"
                       onClick={() => onOpenExportModal(supplier, [order])}

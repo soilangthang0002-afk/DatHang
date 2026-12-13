@@ -76,17 +76,31 @@ export function formatOrderItemsList(
   return blocks.join('\n\n');
 }
 
+export function getVisibleOrderItems(order: Order): OrderItemSnapshot[] {
+  const excluded = order.excludedProductIds;
+  if (!excluded || excluded.length === 0) {
+    return order.items.filter((item) => item.quantity > 0);
+  }
+  const excludedSet = new Set(excluded);
+  return order.items.filter(
+    (item) => !excludedSet.has(item.productId) && item.quantity > 0,
+  );
+}
+
 export function buildSingleOrderMessage(
   supplier: Supplier,
   order: Order,
 ): string {
+  const visibleItems = getVisibleOrderItems(order);
+  if (visibleItems.length === 0) return '';
+
   const template = supplier.messageTemplate;
   const formattedDate = formatDeliveryDateForLanguage(
     order.deliveryDate,
     supplier.language,
     template.dateStyle,
   );
-  const formattedItems = formatOrderItemsList(order.items, template);
+  const formattedItems = formatOrderItemsList(visibleItems, template);
 
   return template.templateBody
     .replaceAll('{NGÀY_GIAO}', formattedDate)
@@ -121,7 +135,7 @@ export function buildMultiOrderMessage(
   supplier: Supplier,
   orders: Order[],
 ): string {
-  const nonEmptyOrders = orders.filter((o) => o.items.length > 0);
+  const nonEmptyOrders = orders.filter((o) => getVisibleOrderItems(o).length > 0);
   if (nonEmptyOrders.length === 0) return '';
 
   const sorted = [...nonEmptyOrders].sort((a, b) =>
@@ -148,7 +162,7 @@ export function buildMultiOrderMessage(
       supplier.language,
       template.dateStyle,
     );
-    const formattedItems = formatOrderItemsList(order.items, template);
+    const formattedItems = formatOrderItemsList(getVisibleOrderItems(order), template);
     return `${dateHeaderPrefix} ${formattedDate}\n${formattedItems}`;
   });
   const combinedDaysText = dayBlocks.join('\n\n');

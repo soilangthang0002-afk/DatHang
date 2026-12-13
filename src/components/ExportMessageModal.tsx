@@ -2,7 +2,7 @@ import {Check, Copy, RotateCcw, Share2, X} from 'lucide-react';
 import React, {useEffect, useMemo, useState} from 'react';
 import type {Order, Supplier} from '../types/models';
 import {formatCompactVNDate} from '../utils/dateUtils';
-import {buildMultiOrderMessage} from '../utils/messageFormatter';
+import {buildMultiOrderMessage, getVisibleOrderItems} from '../utils/messageFormatter';
 import {ViewportModal} from './ViewportModal';
 
 interface ExportMessageModalProps {
@@ -21,7 +21,10 @@ export const ExportMessageModal: React.FC<ExportMessageModalProps> = ({
   onMarkExported,
 }) => {
   const sortedOrders = useMemo(
-    () => [...orders].sort((a, b) => a.deliveryDate.localeCompare(b.deliveryDate)),
+    () =>
+      orders
+        .filter((o) => getVisibleOrderItems(o).length > 0)
+        .sort((a, b) => a.deliveryDate.localeCompare(b.deliveryDate)),
     [orders],
   );
 

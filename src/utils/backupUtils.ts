@@ -138,6 +138,14 @@ export function validateBackupJson(rawText: string): BackupValidationResult {
     ) {
       return {valid: false, error: 'Dữ liệu đơn hàng trong tệp bị lỗi.'};
     }
+
+    const excluded = (o as Order).excludedProductIds;
+    if (
+      excluded !== undefined &&
+      (!Array.isArray(excluded) || excluded.some((id) => typeof id !== 'string'))
+    ) {
+      return {valid: false, error: 'Dữ liệu mặt hàng không đặt trong đơn hàng bị lỗi.'};
+    }
   }
 
   // Backward compatibility: older backups may not contain `productImages`

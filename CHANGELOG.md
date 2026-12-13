@@ -1,5 +1,13 @@
 # CHANGELOG — ĐẶT HÀNG NHANH
 
+## [1.2.0] - 2026-12-12
+### Đã triển khai
+- Bổ sung chức năng ẩn/khôi phục mặt hàng ngay trong màn hình Đặt hàng ("Mặt hàng không đặt") lưu độc lập trong IndexedDB theo từng đối tác, ngày giao hàng và ID sản phẩm (`Order.excludedProductIds`).
+- Khi ẩn mặt hàng: tự động xóa số lượng đã nhập (cả trong đơn đang lưu và bản nháp chỉnh sửa), đưa vào mục thu gọn/mở rộng "Mặt hàng không đặt (N)", không ảnh hưởng đến trạng thái sản phẩm trong danh mục đối tác hay các ngày/đối tác khác.
+- Khi khôi phục mặt hàng: trả lại danh sách đặt hàng chính với ô số lượng hoàn toàn trống, không khôi phục số lượng cũ.
+- Cập nhật luồng xuất tin nhắn 1 ngày, gộp nhiều ngày và danh sách Đơn hàng để lọc bỏ tuyệt đối các mặt hàng đang ẩn theo từng ngày độc lập.
+- Cập nhật kiểm tra hợp lệ sao lưu & khôi phục JSON để bảo toàn `excludedProductIds`, giữ tương thích ngược với bản sao lưu cũ.
+
 ## [1.1.0] - 2026-12-12
 Quy trình triển khai
 

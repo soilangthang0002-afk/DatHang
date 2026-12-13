@@ -20,3 +20,13 @@
 | T16 | Sao lưu và khôi phục thành công | Xuất JSON, kiểm tra hợp lệ file nhập và khôi phục chính xác | Kiểm tra trên mã nguồn & trình duyệt |
 | T17 | Cập nhật phiên bản không làm mất database | `onupgradeneeded` dùng kiểm tra `oldVersion`, không xóa store cũ | Kiểm tra trên mã nguồn |
 | T18 | Kiểm thử trực tiếp trên Safari iPhone | Cài vào MH chính qua Safari, kiểm tra bàn phím, cuộn và thao tác một tay | Chờ người dùng kiểm thử thực tế trên iPhone Safari |
+
+## Kiểm thử chức năng Mặt hàng không đặt trong màn hình Đặt hàng (v1.2.0)
+
+| Mã | Kịch bản kiểm thử | Kết quả |
+|---|---|---|
+| T01–T03 | Ẩn sản phẩm từ danh sách chính -> vào "Mặt hàng không đặt" -> khôi phục với số lượng trống | Kiểm tra logic & UI trên mã nguồn; chờ thử thao tác chạm trên trình duyệt/iPhone |
+| T04, T10, T11 | Lọc mặt hàng ẩn khỏi xuất tin nhắn 1 ngày & nhiều ngày độc lập theo từng ngày | PASS (kiểm thử unit `messageFormatter.ts`) |
+| T05–T09 | Xóa số lượng khi ẩn, khôi phục giữ ô trống, lưu IndexedDB riêng theo đối tác & ngày | Kiểm tra logic IndexedDB & state trên mã nguồn; chờ thử reload thực tế trên Safari iPhone |
+| T12, T13 | Backup/Restore JSON bảo toàn `excludedProductIds`, tương thích ngược backup cũ | PASS (kiểm thử unit `backupUtils.ts`) |
+| T14 | Hồi quy luồng đặt hàng, xác nhận, sửa đơn và xuất Việt/Séc | PASS (`tsc --noEmit`, `vite build`, kiểm thử unit xuất tin) |

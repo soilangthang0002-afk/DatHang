@@ -125,8 +125,11 @@ export default function App() {
   ) => {
     const id = `${supplierId}__${deliveryDate}`;
     const existing = orders.find((o) => o.id === id);
+    const existingExcluded = existing?.excludedProductIds ?? [];
+    const excludedSet = new Set(existingExcluded);
+    const cleanItems = items.filter((item) => !excludedSet.has(item.productId));
 
-    if (items.length === 0) {
+    if (cleanItems.length === 0 && existingExcluded.length === 0) {
       if (existing && existing.status === 'draft') {
         await deleteOrderById(id);
         setOrders((prev) => prev.filter((o) => o.id !== id));
@@ -140,7 +143,8 @@ export default function App() {
       supplierId,
       deliveryDate,
       status: 'draft',
-      items,
+      items: cleanItems,
+      ...(existingExcluded.length > 0 ? {excludedProductIds: existingExcluded} : {}),
       createdAt: existing?.createdAt ?? now,
       updatedAt: now,
     };
@@ -184,6 +188,9 @@ export default function App() {
   ) => {
     const id = `${supplierId}__${deliveryDate}`;
     const existing = orders.find((o) => o.id === id);
+    const existingExcluded = existing?.excludedProductIds ?? [];
+    const excludedSet = new Set(existingExcluded);
+    const cleanItems = items.filter((item) => !excludedSet.has(item.productId));
     const now = Date.now();
 
     const confirmedOrder: Order = {
@@ -191,7 +198,8 @@ export default function App() {
       supplierId,
       deliveryDate,
       status: 'confirmed',
-      items,
+      items: cleanItems,
+      ...(existingExcluded.length > 0 ? {excludedProductIds: existingExcluded} : {}),
       createdAt: existing?.createdAt ?? now,
       updatedAt: now,
       confirmedAt: now,
@@ -208,6 +216,78 @@ export default function App() {
       );
     });
     setDrafts((prev) => prev.filter((d) => d.id !== id));
+  };
+
+  const handleToggleExcludeProduct = async (
+    supplierId: string,
+    deliveryDate: string,
+    productId: string,
+    exclude: boolean,
+  ) => {
+    const id = `${supplierId}__${deliveryDate}`;
+    const existing = orders.find((o) => o.id === id);
+    const existingDraft = drafts.find((d) => d.id === id);
+    const now = Date.now();
+
+    // Always strip productId from pending edit draft so old quantities can never leak back
+    if (existingDraft && productId in existingDraft.quantities) {
+      const nextDraftQuantities = {...existingDraft.quantities};
+      delete nextDraftQuantities[productId];
+      if (Object.keys(nextDraftQuantities).length === 0) {
+        await deletePendingDraft(id);
+        setDrafts((prev) => prev.filter((d) => d.id !== id));
+      } else {
+        const updatedDraft: PendingEditDraft = {
+          ...existingDraft,
+          quantities: nextDraftQuantities,
+          updatedAt: now,
+        };
+        await putPendingDraft(updatedDraft);
+        setDrafts((prev) => [...prev.filter((d) => d.id !== id), updatedDraft]);
+      }
+    }
+
+    const prevExcluded = existing?.excludedProductIds ?? [];
+    const nextExcluded = exclude
+      ? Array.from(new Set([...prevExcluded, productId]))
+      : prevExcluded.filter((eid) => eid !== productId);
+
+    // Strip productId from saved items so hidden products never carry stale quantities or export
+    const nextItems = (existing?.items ?? []).filter((item) => item.productId !== productId);
+
+    if (!exclude && (!existing || (existing.status === 'draft' && nextItems.length === 0 && nextExcluded.length === 0))) {
+      if (existing) {
+        await deleteOrderById(id);
+        setOrders((prev) => prev.filter((o) => o.id !== id));
+      }
+      return;
+    }
+
+    const updatedOrder: Order = existing
+      ? {
+          ...existing,
+          items: nextItems,
+          excludedProductIds: nextExcluded.length > 0 ? nextExcluded : undefined,
+          updatedAt: now,
+        }
+      : {
+          id,
+          supplierId,
+          deliveryDate,
+          status: 'draft',
+          items: [],
+          excludedProductIds: nextExcluded,
+          createdAt: now,
+          updatedAt: now,
+        };
+
+    await putOrder(updatedOrder);
+    setOrders((prev) => {
+      const filtered = prev.filter((o) => o.id !== id);
+      return [updatedOrder, ...filtered].sort((a, b) =>
+        b.deliveryDate.localeCompare(a.deliveryDate),
+      );
+    });
   };
 
   const handleCreateSupplier = async (input: {
@@ -575,6 +655,7 @@ export default function App() {
                 onSavePendingEdit={handleSavePendingEdit}
                 onClearPendingEdit={handleClearPendingEdit}
                 onConfirmOrder={handleConfirmOrder}
+                onToggleExcludeProduct={handleToggleExcludeProduct}
                 onDeleteOrder={(order) => setConfirmState({type: 'delete-order', order})}
                 onOpenExportModal={handleOpenExportModal}
                 onGoToSuppliers={() => setActiveTab('suppliers')}

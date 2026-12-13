@@ -55,6 +55,7 @@ export interface Order {
   deliveryDate: string; // YYYY-MM-DD
   status: OrderStatus;
   items: OrderItemSnapshot[];
+  excludedProductIds?: string[]; // Products hidden ("không đặt") for this supplier & deliveryDate
   createdAt: number;
   updatedAt: number;
   confirmedAt?: number;

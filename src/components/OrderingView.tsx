@@ -2,7 +2,11 @@ import {
   Calendar,
   Check,
   CheckCircle2,
+  ChevronDown,
   ChevronRight,
+  ChevronUp,
+  Eye,
+  EyeOff,
   FileText,
   RotateCcw,
   Send,
@@ -27,7 +31,7 @@ import {
   formatVNWeekdayAndDate,
   getQuickDateOptions,
 } from '../utils/dateUtils';
-import {formatQuantityNumber} from '../utils/messageFormatter';
+import {formatQuantityNumber, getVisibleOrderItems} from '../utils/messageFormatter';
 import {ImagePreviewModal} from './ImagePreviewModal';
 
 interface OrderingViewProps {
@@ -56,6 +60,12 @@ interface OrderingViewProps {
     supplierId: string,
     deliveryDate: string,
     items: OrderItemSnapshot[],
+  ) => Promise<void>;
+  onToggleExcludeProduct: (
+    supplierId: string,
+    deliveryDate: string,
+    productId: string,
+    exclude: boolean,
   ) => Promise<void>;
   onDeleteOrder: (order: Order) => void;
   onOpenExportModal: (supplier: Supplier, ordersToExport: Order[]) => void;
@@ -92,6 +102,7 @@ export const OrderingView: React.FC<OrderingViewProps> = ({
   onSavePendingEdit,
   onClearPendingEdit,
   onConfirmOrder,
+  onToggleExcludeProduct,
   onDeleteOrder,
   onOpenExportModal,
   onGoToSuppliers,
@@ -147,7 +158,7 @@ export const OrderingView: React.FC<OrderingViewProps> = ({
   const exportableSupplierOrders = useMemo(
     () =>
       supplierOrders
-        .filter((o) => o.status !== 'draft' && o.items.length > 0)
+        .filter((o) => o.status !== 'draft' && getVisibleOrderItems(o).length > 0)
         .sort((a, b) => a.deliveryDate.localeCompare(b.deliveryDate)),
     [supplierOrders],
   );
@@ -165,6 +176,11 @@ export const OrderingView: React.FC<OrderingViewProps> = ({
     [orderByDate, selectedDate],
   );
 
+  const excludedIdSet = useMemo(
+    () => new Set(currentOrder?.excludedProductIds ?? []),
+    [currentOrder?.excludedProductIds],
+  );
+
   const currentPendingDraft = useMemo(() => {
     if (!selectedSupplierId || !selectedDate) return null;
     const key = `${selectedSupplierId}__${selectedDate}`;
@@ -173,12 +189,18 @@ export const OrderingView: React.FC<OrderingViewProps> = ({
 
   const [quantities, setQuantities] = useState<Record<string, string>>({});
   const [searchQuery, setSearchQuery] = useState('');
+  const [isExcludedOpen, setIsExcludedOpen] = useState(false);
   const [feedbackBanner, setFeedbackBanner] = useState<{
     type: 'success' | 'error';
     message: string;
     confirmedDate?: string;
   } | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+
+  // Collapse excluded section when switching supplier or delivery date
+  useEffect(() => {
+    setIsExcludedOpen(false);
+  }, [selectedSupplierId, selectedDate]);
 
   // Sync input quantities whenever supplier or selectedDate changes
   useEffect(() => {
@@ -188,15 +210,23 @@ export const OrderingView: React.FC<OrderingViewProps> = ({
       return;
     }
 
+    const excludedSet = new Set(currentOrder?.excludedProductIds ?? []);
+
     if (currentPendingDraft) {
-      setQuantities(currentPendingDraft.quantities);
+      const sanitized: Record<string, string> = {};
+      for (const [prodId, qtyVal] of Object.entries(currentPendingDraft.quantities)) {
+        if (!excludedSet.has(prodId)) {
+          sanitized[prodId] = qtyVal;
+        }
+      }
+      setQuantities(sanitized);
       return;
     }
 
     if (currentOrder) {
       const next: Record<string, string> = {};
       for (const item of currentOrder.items) {
-        if (item.quantity > 0) {
+        if (!excludedSet.has(item.productId) && item.quantity > 0) {
           next[item.productId] = formatQuantityNumber(item.quantity);
         }
       }
@@ -230,14 +260,26 @@ export const OrderingView: React.FC<OrderingViewProps> = ({
   const historicalExtraItems = useMemo(() => {
     if (!currentOrder) return [];
     const activeIds = new Set(activeProducts.map((p) => p.id));
-    return currentOrder.items.filter((item) => !activeIds.has(item.productId));
-  }, [currentOrder, activeProducts]);
+    return currentOrder.items.filter(
+      (item) => !activeIds.has(item.productId) && !excludedIdSet.has(item.productId),
+    );
+  }, [currentOrder, activeProducts, excludedIdSet]);
+
+  const visibleActiveProducts = useMemo(
+    () => activeProducts.filter((p) => !excludedIdSet.has(p.id)),
+    [activeProducts, excludedIdSet],
+  );
+
+  const excludedActiveProducts = useMemo(
+    () => activeProducts.filter((p) => excludedIdSet.has(p.id)),
+    [activeProducts, excludedIdSet],
+  );
 
   const filteredActiveProducts = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return activeProducts;
-    return activeProducts.filter((p) => p.name.toLowerCase().includes(q));
-  }, [activeProducts, searchQuery]);
+    if (!q) return visibleActiveProducts;
+    return visibleActiveProducts.filter((p) => p.name.toLowerCase().includes(q));
+  }, [visibleActiveProducts, searchQuery]);
 
   const groupedProducts = useMemo(() => {
     const groups: Array<{id: string; name: string; items: Product[]}> = [];
@@ -274,6 +316,7 @@ export const OrderingView: React.FC<OrderingViewProps> = ({
     const seenIds = new Set<string>();
 
     for (const prod of activeProducts) {
+      if (excludedIdSet.has(prod.id)) continue;
       const qty = parseQuantityInput(qtyMap[prod.id] ?? '');
       if (qty > 0) {
         seenIds.add(prod.id);
@@ -325,28 +368,56 @@ export const OrderingView: React.FC<OrderingViewProps> = ({
     }
   };
 
+  const handleHideProductForDate = (productId: string) => {
+    if (!selectedSupplierId || !selectedDate) return;
+    setQuantities((prev) => {
+      if (!(productId in prev)) return prev;
+      const next = {...prev};
+      delete next[productId];
+      return next;
+    });
+    setFeedbackBanner(null);
+    void onToggleExcludeProduct(selectedSupplierId, selectedDate, productId, true);
+  };
+
+  const handleRestoreProductForDate = (productId: string) => {
+    if (!selectedSupplierId || !selectedDate) return;
+    // Restored product MUST start with blank quantity (never restore previous quantity)
+    setQuantities((prev) => {
+      if (!(productId in prev)) return prev;
+      const next = {...prev};
+      delete next[productId];
+      return next;
+    });
+    setFeedbackBanner(null);
+    void onToggleExcludeProduct(selectedSupplierId, selectedDate, productId, false);
+  };
+
   const hasUnsavedChangesOnConfirmed = useMemo(() => {
     if (!currentOrder || currentOrder.status === 'draft') return false;
     const savedMap: Record<string, number> = {};
     for (const item of currentOrder.items) {
-      savedMap[item.productId] = item.quantity;
+      if (!excludedIdSet.has(item.productId)) {
+        savedMap[item.productId] = item.quantity;
+      }
     }
     const allIds = new Set([...Object.keys(savedMap), ...Object.keys(quantities)]);
     for (const id of allIds) {
+      if (excludedIdSet.has(id)) continue;
       const currQty = parseQuantityInput(quantities[id] ?? '');
       const savedQty = savedMap[id] ?? 0;
       if (currQty !== savedQty) return true;
     }
     return false;
-  }, [currentOrder, quantities]);
+  }, [currentOrder, quantities, excludedIdSet]);
 
   const selectedItemsCount = useMemo(() => {
     let count = 0;
-    for (const val of Object.values(quantities)) {
-      if (parseQuantityInput(val) > 0) count++;
+    for (const [prodId, val] of Object.entries(quantities)) {
+      if (!excludedIdSet.has(prodId) && parseQuantityInput(val) > 0) count++;
     }
     return count;
-  }, [quantities]);
+  }, [quantities, excludedIdSet]);
 
   const handleRevertPendingChanges = async () => {
     if (!selectedSupplierId || !selectedDate || !currentOrder) return;
@@ -597,7 +668,9 @@ export const OrderingView: React.FC<OrderingViewProps> = ({
                           }`}
                         >
                           {existing.status === 'draft'
-                            ? 'Nháp'
+                            ? existing.items.length === 0 && (existing.excludedProductIds?.length ?? 0) > 0
+                              ? `Ẩn ${existing.excludedProductIds!.length}`
+                              : 'Nháp'
                             : existing.status === 'exported'
                               ? 'Đã xuất'
                               : 'Đã lưu'}
@@ -721,16 +794,19 @@ export const OrderingView: React.FC<OrderingViewProps> = ({
                       </button>
                     )}
 
-                    {currentOrder && currentOrder.status !== 'draft' && !hasUnsavedChangesOnConfirmed && (
-                      <button
-                        type="button"
-                        onClick={() => onOpenExportModal(selectedSupplier, [currentOrder])}
-                        className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-emerald-700 bg-white px-3.5 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-50"
-                      >
-                        <Send className="h-3.5 w-3.5" />
-                        <span>Xuất tin nhắn</span>
-                      </button>
-                    )}
+                    {currentOrder &&
+                      currentOrder.status !== 'draft' &&
+                      getVisibleOrderItems(currentOrder).length > 0 &&
+                      !hasUnsavedChangesOnConfirmed && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenExportModal(selectedSupplier, [currentOrder])}
+                          className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-emerald-700 bg-white px-3.5 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-50"
+                        >
+                          <Send className="h-3.5 w-3.5" />
+                          <span>Xuất tin nhắn</span>
+                        </button>
+                      )}
 
                     {currentOrder && (
                       <button
@@ -790,6 +866,14 @@ export const OrderingView: React.FC<OrderingViewProps> = ({
                   </div>
                 ) : (
                   <div className="divide-y divide-slate-100">
+                    {groupedProducts.length === 0 && historicalExtraItems.length === 0 && (
+                      <div className="px-4 sm:px-5 py-8 text-center text-sm text-slate-500">
+                        {searchQuery.trim()
+                          ? 'Không tìm thấy sản phẩm nào khớp với từ khóa.'
+                          : 'Tất cả sản phẩm đang nằm trong mục “Mặt hàng không đặt” bên dưới.'}
+                      </div>
+                    )}
+
                     {groupedProducts.map((group) => (
                       <div key={group.id}>
                         <div className="bg-slate-50/80 px-4 sm:px-5 py-2 border-b border-slate-100">
@@ -803,7 +887,7 @@ export const OrderingView: React.FC<OrderingViewProps> = ({
                             return (
                               <div
                                 key={product.id}
-                                className={`flex items-center justify-between gap-2.5 px-4 sm:px-5 py-2.5 min-h-[60px] transition-colors ${
+                                className={`flex items-center justify-between gap-2 px-4 sm:px-5 py-2.5 min-h-[60px] transition-colors ${
                                   hasVal ? 'bg-emerald-50/40' : 'bg-white'
                                 }`}
                               >
@@ -842,7 +926,7 @@ export const OrderingView: React.FC<OrderingViewProps> = ({
                                   </label>
                                 </div>
 
-                                <div className="flex items-center gap-1.5 shrink-0">
+                                <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
                                   <div className="relative flex items-center">
                                     <input
                                       id={`qty-${product.id}`}
@@ -856,26 +940,36 @@ export const OrderingView: React.FC<OrderingViewProps> = ({
                                       }
                                       placeholder="Trống"
                                       aria-label={`Số lượng ${product.name} (${product.unit})`}
-                                      className={`scroll-my-20 w-24 sm:w-28 min-h-[44px] rounded-xl border px-3 py-2 text-right font-mono text-base font-semibold tabular-nums transition-colors focus:outline-none ${
+                                      className={`scroll-my-20 w-20 sm:w-28 min-h-[44px] rounded-xl border px-2.5 sm:px-3 py-2 text-right font-mono text-base font-semibold tabular-nums transition-colors focus:outline-none ${
                                         hasVal
                                           ? 'border-emerald-600 bg-white text-emerald-900 focus:border-emerald-700'
                                           : 'border-slate-300 bg-slate-50 text-slate-900 placeholder:text-slate-400 placeholder:font-sans placeholder:text-xs placeholder:font-normal focus:border-emerald-700 focus:bg-white'
                                       }`}
                                     />
                                   </div>
-                                  <span className="w-11 text-xs font-medium text-slate-500 truncate">
+                                  <span className="w-9 sm:w-11 text-xs font-medium text-slate-500 truncate">
                                     {product.unit}
                                   </span>
                                   {val !== '' && (
                                     <button
                                       type="button"
                                       onClick={() => handleQuantityChange(product.id, '')}
-                                      className="flex h-10 w-10 items-center justify-center rounded-xl text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                                      className="flex h-10 w-9 sm:w-10 items-center justify-center rounded-xl text-slate-400 hover:bg-slate-100 hover:text-slate-700"
                                       aria-label={`Xóa số lượng ${product.name}`}
+                                      title="Xóa số lượng"
                                     >
                                       <X className="h-4 w-4" />
                                     </button>
                                   )}
+                                  <button
+                                    type="button"
+                                    onClick={() => handleHideProductForDate(product.id)}
+                                    className="flex h-10 w-10 items-center justify-center rounded-xl text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                                    aria-label={`Ẩn ${product.name} trong ngày này`}
+                                    title="Không đặt hôm nay (ẩn mặt hàng)"
+                                  >
+                                    <EyeOff className="h-4 w-4" />
+                                  </button>
                                 </div>
                               </div>
                             );
@@ -944,9 +1038,9 @@ export const OrderingView: React.FC<OrderingViewProps> = ({
                                       handleQuantityChange(hist.productId, e.target.value)
                                     }
                                     placeholder="Trống"
-                                    className="scroll-my-20 w-24 sm:w-28 min-h-[44px] rounded-xl border border-slate-300 bg-white px-3 py-2 text-right font-mono text-base font-semibold tabular-nums focus:border-emerald-700 focus:outline-none"
+                                    className="scroll-my-20 w-20 sm:w-28 min-h-[44px] rounded-xl border border-slate-300 bg-white px-2.5 sm:px-3 py-2 text-right font-mono text-base font-semibold tabular-nums focus:border-emerald-700 focus:outline-none"
                                   />
-                                  <span className="w-11 text-xs font-medium text-slate-500 truncate">
+                                  <span className="w-9 sm:w-11 text-xs font-medium text-slate-500 truncate">
                                     {hist.unit}
                                   </span>
                                 </div>
@@ -954,6 +1048,87 @@ export const OrderingView: React.FC<OrderingViewProps> = ({
                             );
                           })}
                         </div>
+                      </div>
+                    )}
+
+                    {/* Collapsible "Mặt hàng không đặt" section for the selected supplier & delivery date */}
+                    {excludedActiveProducts.length > 0 && (
+                      <div className="bg-slate-50/70">
+                        <button
+                          type="button"
+                          onClick={() => setIsExcludedOpen((prev) => !prev)}
+                          aria-expanded={isExcludedOpen}
+                          className="flex w-full min-h-[48px] items-center justify-between gap-3 px-4 sm:px-5 py-3 text-left hover:bg-slate-100/70 transition-colors"
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <EyeOff className="h-4 w-4 text-slate-500 shrink-0" />
+                            <span className="text-xs sm:text-sm font-semibold text-slate-700">
+                              Mặt hàng không đặt ({excludedActiveProducts.length})
+                            </span>
+                          </div>
+                          <span className="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 shrink-0">
+                            <span>{isExcludedOpen ? 'Thu gọn' : 'Mở rộng'}</span>
+                            {isExcludedOpen ? (
+                              <ChevronUp className="h-4 w-4" />
+                            ) : (
+                              <ChevronDown className="h-4 w-4" />
+                            )}
+                          </span>
+                        </button>
+
+                        {isExcludedOpen && (
+                          <div className="divide-y divide-slate-200/70 border-t border-slate-200 bg-white/70">
+                            {excludedActiveProducts.map((product) => {
+                              const prodImage = imageByProductId.get(product.id);
+                              return (
+                                <div
+                                  key={product.id}
+                                  className="flex items-center justify-between gap-3 px-4 sm:px-5 py-2.5 min-h-[56px]"
+                                >
+                                  <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                                    {prodImage && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setPreviewTarget({
+                                            productName: product.name,
+                                            unit: product.unit,
+                                            image: prodImage,
+                                          })
+                                        }
+                                        className="h-11 w-11 shrink-0 overflow-hidden rounded-xl border border-slate-200 bg-slate-50 opacity-75 focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                                        aria-label={`Xem ảnh ${product.name}`}
+                                      >
+                                        <img
+                                          src={prodImage.dataUrl}
+                                          alt={product.name}
+                                          className="h-full w-full object-cover"
+                                        />
+                                      </button>
+                                    )}
+                                    <div className="min-w-0 flex-1">
+                                      <div className="text-sm font-medium text-slate-600 leading-snug">
+                                        {product.name}
+                                      </div>
+                                      <div className="text-xs text-slate-400 mt-0.5">
+                                        Đơn vị: {product.unit}
+                                      </div>
+                                    </div>
+                                  </div>
+
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRestoreProductForDate(product.id)}
+                                    className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-emerald-50 hover:border-emerald-600 hover:text-emerald-800 active:scale-[0.98] transition-colors"
+                                  >
+                                    <Eye className="h-4 w-4 text-emerald-700" />
+                                    <span>Khôi phục</span>
+                                  </button>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>
@@ -982,7 +1157,7 @@ export const OrderingView: React.FC<OrderingViewProps> = ({
                               <span>Chọn ngày tiếp theo</span>
                               <ChevronRight className="h-4 w-4" />
                             </button>
-                            {currentOrder && (
+                            {currentOrder && getVisibleOrderItems(currentOrder).length > 0 && (
                               <button
                                 type="button"
                                 onClick={() =>
