@@ -4,11 +4,12 @@ import type {
   Order,
   PendingEditDraft,
   Product,
+  ProductImage,
   Supplier,
 } from '../types/models';
 
 const DB_NAME = 'dat_hang_nhanh_db';
-export const DB_VERSION = 1;
+export const DB_VERSION = 2;
 
 export const STORES = {
   SUPPLIERS: 'suppliers',
@@ -16,6 +17,7 @@ export const STORES = {
   PRODUCTS: 'products',
   ORDERS: 'orders',
   DRAFTS: 'drafts',
+  PRODUCT_IMAGES: 'productImages',
 } as const;
 
 let dbPromise: Promise<IDBDatabase> | null = null;
@@ -59,6 +61,12 @@ export function openDatabase(): Promise<IDBDatabase> {
           draftStore.createIndex('supplierId', 'supplierId', {unique: false});
         }
       }
+
+      if (oldVersion < 2) {
+        if (!db.objectStoreNames.contains(STORES.PRODUCT_IMAGES)) {
+          db.createObjectStore(STORES.PRODUCT_IMAGES, {keyPath: 'productId'});
+        }
+      }
     };
 
     request.onsuccess = () => {
@@ -86,11 +94,25 @@ function reqToPromise<T>(req: IDBRequest<T>): Promise<T> {
   });
 }
 
+function mapTransactionError(error: DOMException | null, fallback: string): Error {
+  if (
+    error &&
+    (error.name === 'QuotaExceededError' ||
+      error.name === 'NS_ERROR_DOM_QUOTA_REACHED' ||
+      error.code === 22)
+  ) {
+    return new Error(
+      'Bộ nhớ thiết bị đã đầy, không thể lưu thêm dữ liệu hoặc ảnh. Hãy xóa bớt ảnh cũ hoặc giải phóng dung lượng trống trên iPhone.',
+    );
+  }
+  return error ?? new Error(fallback);
+}
+
 function txDone(tx: IDBTransaction): Promise<void> {
   return new Promise((resolve, reject) => {
     tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error ?? new Error('Giao dịch IndexedDB thất bại.'));
-    tx.onabort = () => reject(tx.error ?? new Error('Giao dịch IndexedDB bị hủy.'));
+    tx.onerror = () => reject(mapTransactionError(tx.error, 'Giao dịch IndexedDB thất bại.'));
+    tx.onabort = () => reject(mapTransactionError(tx.error, 'Giao dịch IndexedDB bị hủy.'));
   });
 }
 
@@ -100,19 +122,28 @@ export async function getAllData(): Promise<{
   products: Product[];
   orders: Order[];
   drafts: PendingEditDraft[];
+  productImages: ProductImage[];
 }> {
   const db = await openDatabase();
   const tx = db.transaction(
-    [STORES.SUPPLIERS, STORES.CATEGORIES, STORES.PRODUCTS, STORES.ORDERS, STORES.DRAFTS],
+    [
+      STORES.SUPPLIERS,
+      STORES.CATEGORIES,
+      STORES.PRODUCTS,
+      STORES.ORDERS,
+      STORES.DRAFTS,
+      STORES.PRODUCT_IMAGES,
+    ],
     'readonly',
   );
 
-  const [suppliers, categories, products, orders, drafts] = await Promise.all([
+  const [suppliers, categories, products, orders, drafts, productImages] = await Promise.all([
     reqToPromise<Supplier[]>(tx.objectStore(STORES.SUPPLIERS).getAll()),
     reqToPromise<Category[]>(tx.objectStore(STORES.CATEGORIES).getAll()),
     reqToPromise<Product[]>(tx.objectStore(STORES.PRODUCTS).getAll()),
     reqToPromise<Order[]>(tx.objectStore(STORES.ORDERS).getAll()),
     reqToPromise<PendingEditDraft[]>(tx.objectStore(STORES.DRAFTS).getAll()),
+    reqToPromise<ProductImage[]>(tx.objectStore(STORES.PRODUCT_IMAGES).getAll()),
   ]);
 
   await txDone(tx);
@@ -123,6 +154,7 @@ export async function getAllData(): Promise<{
     products: products.sort((a, b) => a.sortOrder - b.sortOrder || a.createdAt - b.createdAt),
     orders: orders.sort((a, b) => b.deliveryDate.localeCompare(a.deliveryDate)),
     drafts,
+    productImages,
   };
 }
 
@@ -136,7 +168,14 @@ export async function putSupplier(supplier: Supplier): Promise<void> {
 export async function deleteSupplierCascade(supplierId: string): Promise<void> {
   const db = await openDatabase();
   const tx = db.transaction(
-    [STORES.SUPPLIERS, STORES.CATEGORIES, STORES.PRODUCTS, STORES.ORDERS, STORES.DRAFTS],
+    [
+      STORES.SUPPLIERS,
+      STORES.CATEGORIES,
+      STORES.PRODUCTS,
+      STORES.ORDERS,
+      STORES.DRAFTS,
+      STORES.PRODUCT_IMAGES,
+    ],
     'readwrite',
   );
 
@@ -149,14 +188,20 @@ export async function deleteSupplierCascade(supplierId: string): Promise<void> {
     for (const key of keys) {
       store.delete(key);
     }
+    return keys;
   };
 
-  await Promise.all([
+  const [, productKeys] = await Promise.all([
     deleteByIndex(STORES.CATEGORIES),
     deleteByIndex(STORES.PRODUCTS),
     deleteByIndex(STORES.ORDERS),
     deleteByIndex(STORES.DRAFTS),
   ]);
+
+  const imgStore = tx.objectStore(STORES.PRODUCT_IMAGES);
+  for (const prodKey of productKeys) {
+    imgStore.delete(prodKey);
+  }
 
   await txDone(tx);
 }
@@ -212,8 +257,47 @@ export async function putProductsBatch(products: Product[]): Promise<void> {
 
 export async function deleteProductById(productId: string): Promise<void> {
   const db = await openDatabase();
-  const tx = db.transaction(STORES.PRODUCTS, 'readwrite');
+  const tx = db.transaction([STORES.PRODUCTS, STORES.PRODUCT_IMAGES], 'readwrite');
   tx.objectStore(STORES.PRODUCTS).delete(productId);
+  tx.objectStore(STORES.PRODUCT_IMAGES).delete(productId);
+  await txDone(tx);
+}
+
+export async function putProductImage(image: ProductImage): Promise<void> {
+  if (typeof navigator !== 'undefined' && navigator.storage?.estimate) {
+    try {
+      const estimate = await navigator.storage.estimate();
+      if (
+        typeof estimate.quota === 'number' &&
+        typeof estimate.usage === 'number' &&
+        estimate.quota > 0
+      ) {
+        const remaining = estimate.quota - estimate.usage;
+        const needed = Math.max(image.sizeBytes, image.dataUrl.length);
+        if (remaining < needed) {
+          throw new Error(
+            'Bộ nhớ thiết bị đã gần đầy, không đủ dung lượng để lưu ảnh sản phẩm này.',
+          );
+        }
+      }
+    } catch (err) {
+      if (err instanceof Error && err.message.includes('Bộ nhớ thiết bị')) {
+        throw err;
+      }
+      // Ignore unsupported storage.estimate implementations and rely on actual IDB commit
+    }
+  }
+
+  const db = await openDatabase();
+  const tx = db.transaction(STORES.PRODUCT_IMAGES, 'readwrite');
+  tx.objectStore(STORES.PRODUCT_IMAGES).put(image);
+  await txDone(tx);
+}
+
+export async function deleteProductImage(productId: string): Promise<void> {
+  const db = await openDatabase();
+  const tx = db.transaction(STORES.PRODUCT_IMAGES, 'readwrite');
+  tx.objectStore(STORES.PRODUCT_IMAGES).delete(productId);
   await txDone(tx);
 }
 
@@ -260,9 +344,18 @@ export async function duplicateSupplierData(
   supplier: Supplier,
   categories: Category[],
   products: Product[],
-): Promise<{supplier: Supplier; categories: Category[]; products: Product[]}> {
+  productImages: ProductImage[] = [],
+): Promise<{
+  supplier: Supplier;
+  categories: Category[];
+  products: Product[];
+  productImages: ProductImage[];
+}> {
   const db = await openDatabase();
-  const tx = db.transaction([STORES.SUPPLIERS, STORES.CATEGORIES, STORES.PRODUCTS], 'readwrite');
+  const tx = db.transaction(
+    [STORES.SUPPLIERS, STORES.CATEGORIES, STORES.PRODUCTS, STORES.PRODUCT_IMAGES],
+    'readwrite',
+  );
 
   tx.objectStore(STORES.SUPPLIERS).put(supplier);
   const catStore = tx.objectStore(STORES.CATEGORIES);
@@ -271,14 +364,24 @@ export async function duplicateSupplierData(
   const prodStore = tx.objectStore(STORES.PRODUCTS);
   for (const prod of products) prodStore.put(prod);
 
+  const imgStore = tx.objectStore(STORES.PRODUCT_IMAGES);
+  for (const img of productImages) imgStore.put(img);
+
   await txDone(tx);
-  return {supplier, categories, products};
+  return {supplier, categories, products, productImages};
 }
 
 export async function restoreFromBackupPayload(payload: BackupPayload): Promise<void> {
   const db = await openDatabase();
   const tx = db.transaction(
-    [STORES.SUPPLIERS, STORES.CATEGORIES, STORES.PRODUCTS, STORES.ORDERS, STORES.DRAFTS],
+    [
+      STORES.SUPPLIERS,
+      STORES.CATEGORIES,
+      STORES.PRODUCTS,
+      STORES.ORDERS,
+      STORES.DRAFTS,
+      STORES.PRODUCT_IMAGES,
+    ],
     'readwrite',
   );
 
@@ -287,6 +390,7 @@ export async function restoreFromBackupPayload(payload: BackupPayload): Promise<
   tx.objectStore(STORES.PRODUCTS).clear();
   tx.objectStore(STORES.ORDERS).clear();
   tx.objectStore(STORES.DRAFTS).clear();
+  tx.objectStore(STORES.PRODUCT_IMAGES).clear();
 
   const supStore = tx.objectStore(STORES.SUPPLIERS);
   for (const s of payload.data.suppliers) supStore.put(s);
@@ -299,6 +403,9 @@ export async function restoreFromBackupPayload(payload: BackupPayload): Promise<
 
   const orderStore = tx.objectStore(STORES.ORDERS);
   for (const o of payload.data.orders) orderStore.put(o);
+
+  const imgStore = tx.objectStore(STORES.PRODUCT_IMAGES);
+  for (const img of payload.data.productImages ?? []) imgStore.put(img);
 
   await txDone(tx);
 }

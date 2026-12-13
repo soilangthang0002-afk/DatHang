@@ -1,20 +1,29 @@
-import type {BackupPayload, Category, Order, Product, Supplier} from '../types/models';
+import type {
+  BackupPayload,
+  Category,
+  Order,
+  Product,
+  ProductImage,
+  Supplier,
+} from '../types/models';
 
 export function createBackupPayload(data: {
   suppliers: Supplier[];
   categories: Category[];
   products: Product[];
   orders: Order[];
+  productImages?: ProductImage[];
 }): BackupPayload {
   return {
     app: 'dat-hang-nhanh',
-    schemaVersion: 1,
+    schemaVersion: 2,
     exportedAt: new Date().toISOString(),
     data: {
       suppliers: data.suppliers,
       categories: data.categories,
       products: data.products,
       orders: data.orders,
+      productImages: data.productImages ?? [],
     },
   };
 }
@@ -53,6 +62,7 @@ export interface BackupValidationResult {
     categoriesCount: number;
     productsCount: number;
     ordersCount: number;
+    imagesCount: number;
     exportedAt: string;
   };
 }
@@ -96,13 +106,23 @@ export function validateBackupJson(rawText: string): BackupValidationResult {
   }
 
   for (const s of data.suppliers) {
-    if (!s || typeof s !== 'object' || typeof (s as Supplier).id !== 'string' || typeof (s as Supplier).name !== 'string') {
+    if (
+      !s ||
+      typeof s !== 'object' ||
+      typeof (s as Supplier).id !== 'string' ||
+      typeof (s as Supplier).name !== 'string'
+    ) {
       return {valid: false, error: 'Dữ liệu đối tác trong tệp bị lỗi.'};
     }
   }
 
   for (const p of data.products) {
-    if (!p || typeof p !== 'object' || typeof (p as Product).id !== 'string' || typeof (p as Product).name !== 'string') {
+    if (
+      !p ||
+      typeof p !== 'object' ||
+      typeof (p as Product).id !== 'string' ||
+      typeof (p as Product).name !== 'string'
+    ) {
       return {valid: false, error: 'Dữ liệu sản phẩm trong tệp bị lỗi.'};
     }
   }
@@ -120,16 +140,45 @@ export function validateBackupJson(rawText: string): BackupValidationResult {
     }
   }
 
-  const payload = parsed as BackupPayload;
+  // Backward compatibility: older backups may not contain `productImages`
+  let validatedImages: ProductImage[] = [];
+  if (data.productImages !== undefined) {
+    if (!Array.isArray(data.productImages)) {
+      return {valid: false, error: 'Dữ liệu ảnh sản phẩm trong tệp sao lưu sai định dạng.'};
+    }
+    for (const img of data.productImages) {
+      if (
+        !img ||
+        typeof img !== 'object' ||
+        typeof (img as ProductImage).productId !== 'string' ||
+        typeof (img as ProductImage).dataUrl !== 'string' ||
+        !(img as ProductImage).dataUrl.startsWith('data:image/')
+      ) {
+        return {valid: false, error: 'Một bản ghi ảnh sản phẩm trong tệp sao lưu bị lỗi.'};
+      }
+    }
+    validatedImages = data.productImages as ProductImage[];
+  }
+
+  const rawPayload = parsed as BackupPayload;
+  const normalizedPayload: BackupPayload = {
+    ...rawPayload,
+    data: {
+      ...rawPayload.data,
+      productImages: validatedImages,
+    },
+  };
+
   return {
     valid: true,
-    payload,
+    payload: normalizedPayload,
     summary: {
-      suppliersCount: payload.data.suppliers.length,
-      categoriesCount: payload.data.categories.length,
-      productsCount: payload.data.products.length,
-      ordersCount: payload.data.orders.length,
-      exportedAt: payload.exportedAt || '',
+      suppliersCount: normalizedPayload.data.suppliers.length,
+      categoriesCount: normalizedPayload.data.categories.length,
+      productsCount: normalizedPayload.data.products.length,
+      ordersCount: normalizedPayload.data.orders.length,
+      imagesCount: validatedImages.length,
+      exportedAt: normalizedPayload.exportedAt || '',
     },
   };
 }

@@ -69,6 +69,16 @@ export interface PendingEditDraft {
   updatedAt: number;
 }
 
+export interface ProductImage {
+  productId: string;
+  dataUrl: string;
+  mimeType: string;
+  width: number;
+  height: number;
+  sizeBytes: number;
+  updatedAt: number;
+}
+
 export interface BackupPayload {
   app: 'dat-hang-nhanh';
   schemaVersion: number;
@@ -78,5 +88,6 @@ export interface BackupPayload {
     categories: Category[];
     products: Product[];
     orders: Order[];
+    productImages?: ProductImage[];
   };
 }

@@ -1,32 +1,39 @@
 import {
+  AlertCircle,
   ArrowDown,
   ArrowUp,
   Check,
+  CheckCircle2,
   Copy,
   Eye,
   EyeOff,
+  ImagePlus,
   Pencil,
   Plus,
   RotateCcw,
   Trash2,
   X,
 } from 'lucide-react';
-import React, {useEffect, useMemo, useState} from 'react';
+import React, {useEffect, useMemo, useRef, useState} from 'react';
 import type {
   Category,
   MessageTemplate,
   Order,
   OrderLanguage,
   Product,
+  ProductImage,
   Supplier,
 } from '../types/models';
+import {type ProcessedImageResult, processProductImageFile} from '../utils/imageUtils';
 import {buildTemplatePreview, getDefaultMessageTemplate} from '../utils/messageFormatter';
+import {ImagePreviewModal} from './ImagePreviewModal';
 import {ViewportModal} from './ViewportModal';
 
 interface SuppliersViewProps {
   suppliers: Supplier[];
   categories: Category[];
   products: Product[];
+  productImages: ProductImage[];
   orders: Order[];
   activeSupplierId: string | null;
   onSelectSupplier: (id: string) => void;
@@ -48,9 +55,12 @@ interface SuppliersViewProps {
     categoryId: string | null;
     name: string;
     unit: string;
+    initialImage?: ProcessedImageResult | null;
   }) => Promise<void>;
   onUpdateProduct: (product: Product) => Promise<void>;
   onDeleteProduct: (product: Product, usedInOrdersCount: number) => void;
+  onSaveProductImage: (productId: string, processed: ProcessedImageResult) => Promise<void>;
+  onDeleteProductImage: (productId: string) => Promise<void>;
 }
 
 type SupplierSubTab = 'products' | 'categories' | 'template' | 'info';
@@ -59,6 +69,7 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
   suppliers,
   categories,
   products,
+  productImages,
   orders,
   activeSupplierId,
   onSelectSupplier,
@@ -73,6 +84,8 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
   onAddProduct,
   onUpdateProduct,
   onDeleteProduct,
+  onSaveProductImage,
+  onDeleteProductImage,
 }) => {
   const [subTab, setSubTab] = useState<SupplierSubTab>('products');
   const [showNewSupplierModal, setShowNewSupplierModal] = useState(false);
@@ -123,7 +136,30 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
   const [newProdName, setNewProdName] = useState('');
   const [newProdUnit, setNewProdUnit] = useState('kg');
   const [newProdCatId, setNewProdCatId] = useState<string>('');
+  const [newProdImage, setNewProdImage] = useState<ProcessedImageResult | null>(null);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
+
+  // Product image picking & preview states
+  const imageInputRef = useRef<HTMLInputElement | null>(null);
+  const imageTargetRef = useRef<'new' | string | null>(null);
+  const [imageBusyProductId, setImageBusyProductId] = useState<string | null>(null);
+  const [imageFeedback, setImageFeedback] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
+  const [previewTarget, setPreviewTarget] = useState<{
+    productName: string;
+    unit: string;
+    image: ProductImage;
+  } | null>(null);
+
+  const imageByProductId = useMemo(() => {
+    const map = new Map<string, ProductImage>();
+    for (const img of productImages) {
+      map.set(img.productId, img);
+    }
+    return map;
+  }, [productImages]);
 
   // Category management states
   const [newCatName, setNewCatName] = useState('');
@@ -154,7 +190,77 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
     setInfoSavedMsg(null);
     setEditingProduct(null);
     setEditingCatId(null);
+    setNewProdImage(null);
+    setImageFeedback(null);
   }, [selectedSupplier?.id]);
+
+  const handleTriggerImagePicker = (target: 'new' | string) => {
+    imageTargetRef.current = target;
+    setImageFeedback(null);
+    if (imageInputRef.current) {
+      imageInputRef.current.value = '';
+      imageInputRef.current.click();
+    }
+  };
+
+  const handleImageFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    const target = imageTargetRef.current;
+    // Always reset input so picking the same image again still triggers onChange
+    if (imageInputRef.current) {
+      imageInputRef.current.value = '';
+    }
+    if (!file || !target) {
+      // User cancelled picker — keep existing state unchanged
+      return;
+    }
+
+    setImageBusyProductId(target);
+    setImageFeedback(null);
+    try {
+      const processed = await processProductImageFile(file);
+      if (target === 'new') {
+        setNewProdImage(processed);
+      } else {
+        await onSaveProductImage(target, processed);
+        setImageFeedback({
+          type: 'success',
+          message: 'Đã lưu ảnh sản phẩm độc lập trên thiết bị.',
+        });
+      }
+    } catch (err) {
+      setImageFeedback({
+        type: 'error',
+        message:
+          err instanceof Error
+            ? err.message
+            : 'Không thể xử lý hoặc lưu ảnh sản phẩm.',
+      });
+    } finally {
+      setImageBusyProductId(null);
+      imageTargetRef.current = null;
+    }
+  };
+
+  const handleRemoveProductImage = async (productId: string) => {
+    setImageBusyProductId(productId);
+    setImageFeedback(null);
+    try {
+      await onDeleteProductImage(productId);
+      setImageFeedback({
+        type: 'success',
+        message: 'Đã xóa ảnh đại diện của sản phẩm.',
+      });
+    } catch (err) {
+      setImageFeedback({
+        type: 'error',
+        message:
+          err instanceof Error ? err.message : 'Không thể xóa ảnh sản phẩm.',
+      });
+    } finally {
+      setImageBusyProductId(null);
+    }
+  };
 
   const handleCreateSupplierSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -177,13 +283,26 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
   const handleAddProductSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedSupplier || !newProdName.trim() || !newProdUnit.trim()) return;
-    await onAddProduct({
-      supplierId: selectedSupplier.id,
-      categoryId: newProdCatId || null,
-      name: newProdName.trim(),
-      unit: newProdUnit.trim(),
-    });
-    setNewProdName('');
+    setImageFeedback(null);
+    try {
+      await onAddProduct({
+        supplierId: selectedSupplier.id,
+        categoryId: newProdCatId || null,
+        name: newProdName.trim(),
+        unit: newProdUnit.trim(),
+        initialImage: newProdImage,
+      });
+      setNewProdName('');
+      setNewProdImage(null);
+    } catch (err) {
+      setImageFeedback({
+        type: 'error',
+        message:
+          err instanceof Error
+            ? err.message
+            : 'Không thể lưu sản phẩm hoặc ảnh vào bộ nhớ thiết bị.',
+      });
+    }
   };
 
   const handleSaveProductEdit = async (e: React.FormEvent) => {
@@ -362,6 +481,15 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
             {/* Sub-tab 1: Products */}
             {subTab === 'products' && (
               <div className="p-4 sm:p-5 space-y-5">
+                {/* Hidden native file input prioritizing iPhone Photo Library (no capture attribute) */}
+                <input
+                  ref={imageInputRef}
+                  type="file"
+                  accept="image/*"
+                  onChange={(e) => void handleImageFileSelected(e)}
+                  className="hidden"
+                />
+
                 <form
                   onSubmit={(e) => void handleAddProductSubmit(e)}
                   className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-3"
@@ -398,16 +526,84 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
                       ))}
                     </select>
                   </div>
-                  <div className="flex justify-end">
+                  <div className="flex flex-wrap items-center justify-between gap-2.5">
+                    <div className="flex items-center gap-2">
+                      {newProdImage ? (
+                        <div className="flex items-center gap-2">
+                          <img
+                            src={newProdImage.dataUrl}
+                            alt="Ảnh xem trước"
+                            className="h-11 w-11 rounded-xl border border-slate-200 object-cover bg-white"
+                          />
+                          <button
+                            type="button"
+                            disabled={imageBusyProductId === 'new'}
+                            onClick={() => handleTriggerImagePicker('new')}
+                            className="min-h-[40px] rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                          >
+                            Đổi ảnh
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setNewProdImage(null)}
+                            className="min-h-[40px] rounded-xl border border-rose-200 bg-white px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-50"
+                          >
+                            Bỏ ảnh
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={imageBusyProductId === 'new'}
+                          onClick={() => handleTriggerImagePicker('new')}
+                          className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+                        >
+                          <ImagePlus className="h-4 w-4 text-emerald-700" />
+                          <span>
+                            {imageBusyProductId === 'new'
+                              ? 'Đang xử lý ảnh...'
+                              : 'Chọn ảnh từ thư viện'}
+                          </span>
+                        </button>
+                      )}
+                    </div>
+
                     <button
                       type="submit"
-                      className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800"
+                      disabled={imageBusyProductId === 'new'}
+                      className="min-h-[44px] inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-60"
                     >
                       <Plus className="h-4 w-4" />
                       <span>Thêm sản phẩm</span>
                     </button>
                   </div>
                 </form>
+
+                {imageFeedback && (
+                  <div
+                    role="status"
+                    className={`flex items-start gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-semibold ${
+                      imageFeedback.type === 'success'
+                        ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                        : 'border-rose-200 bg-rose-50 text-rose-900'
+                    }`}
+                  >
+                    {imageFeedback.type === 'success' ? (
+                      <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-700 mt-0.5" />
+                    ) : (
+                      <AlertCircle className="h-4 w-4 shrink-0 text-rose-700 mt-0.5" />
+                    )}
+                    <span className="flex-1">{imageFeedback.message}</span>
+                    <button
+                      type="button"
+                      onClick={() => setImageFeedback(null)}
+                      className="text-slate-500 hover:text-slate-800"
+                      aria-label="Đóng thông báo"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+                )}
 
                 {/* Filter bar */}
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -434,7 +630,7 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
                     ))}
                   </div>
                   <p className="text-xs text-slate-500">
-                    Đổi tên hoặc ẩn sản phẩm không làm thay đổi đơn cũ.
+                    Đổi tên, ảnh hoặc ẩn sản phẩm không làm thay đổi đơn cũ.
                   </p>
                 </div>
 
@@ -448,13 +644,15 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
                     {filteredProducts.map((prod) => {
                       const usedCount = productUsageCount.get(prod.id) ?? 0;
                       const isEditing = editingProduct?.id === prod.id;
+                      const prodImage = imageByProductId.get(prod.id);
+                      const isImageBusy = imageBusyProductId === prod.id;
 
                       if (isEditing && editingProduct) {
                         return (
                           <form
                             key={prod.id}
                             onSubmit={(e) => void handleSaveProductEdit(e)}
-                            className="p-3.5 bg-emerald-50/40 space-y-2.5"
+                            className="p-3.5 bg-emerald-50/40 space-y-3"
                           >
                             <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
                               <input
@@ -493,20 +691,72 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
                                 ))}
                               </select>
                             </div>
-                            <div className="flex justify-end gap-2">
-                              <button
-                                type="button"
-                                onClick={() => setEditingProduct(null)}
-                                className="min-h-[40px] rounded-xl border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700"
-                              >
-                                Hủy
-                              </button>
-                              <button
-                                type="submit"
-                                className="min-h-[40px] rounded-xl bg-emerald-700 px-3.5 py-1.5 text-xs font-semibold text-white"
-                              >
-                                Lưu sửa
-                              </button>
+
+                            {/* Edit product image controls */}
+                            <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                              <div className="flex flex-wrap items-center gap-2">
+                                {prodImage && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setPreviewTarget({
+                                        productName: editingProduct.name,
+                                        unit: editingProduct.unit,
+                                        image: prodImage,
+                                      })
+                                    }
+                                    className="h-11 w-11 shrink-0 overflow-hidden rounded-xl border border-slate-200 bg-white"
+                                    aria-label={`Xem ảnh ${editingProduct.name}`}
+                                  >
+                                    <img
+                                      src={prodImage.dataUrl}
+                                      alt={editingProduct.name}
+                                      className="h-full w-full object-cover"
+                                    />
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  disabled={isImageBusy}
+                                  onClick={() => handleTriggerImagePicker(prod.id)}
+                                  className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+                                >
+                                  <ImagePlus className="h-3.5 w-3.5 text-emerald-700" />
+                                  <span>
+                                    {isImageBusy
+                                      ? 'Đang lưu ảnh...'
+                                      : prodImage
+                                        ? 'Thay ảnh'
+                                        : 'Thêm ảnh'}
+                                  </span>
+                                </button>
+                                {prodImage && (
+                                  <button
+                                    type="button"
+                                    disabled={isImageBusy}
+                                    onClick={() => void handleRemoveProductImage(prod.id)}
+                                    className="min-h-[40px] rounded-xl border border-rose-200 bg-white px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-60"
+                                  >
+                                    Xóa ảnh
+                                  </button>
+                                )}
+                              </div>
+
+                              <div className="flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingProduct(null)}
+                                  className="min-h-[40px] rounded-xl border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700"
+                                >
+                                  Hủy
+                                </button>
+                                <button
+                                  type="submit"
+                                  className="min-h-[40px] rounded-xl bg-emerald-700 px-3.5 py-1.5 text-xs font-semibold text-white"
+                                >
+                                  Lưu sửa
+                                </button>
+                              </div>
                             </div>
                           </form>
                         );
@@ -515,71 +765,126 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
                       return (
                         <div
                           key={prod.id}
-                          className={`flex items-center justify-between gap-3 px-4 py-3 ${
-                            prod.isActive ? 'bg-white' : 'bg-slate-50/80 opacity-75'
+                          className={`px-4 py-3 space-y-2 ${
+                            prod.isActive ? 'bg-white' : 'bg-slate-50/80 opacity-80'
                           }`}
                         >
-                          <div className="min-w-0 flex-1">
-                            <div className="text-sm font-semibold text-slate-900 truncate">
-                              {prod.name}
+                          <div className="flex items-center justify-between gap-3">
+                            <div className="flex items-center gap-3 min-w-0 flex-1">
+                              {prodImage && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setPreviewTarget({
+                                      productName: prod.name,
+                                      unit: prod.unit,
+                                      image: prodImage,
+                                    })
+                                  }
+                                  className="h-12 w-12 shrink-0 overflow-hidden rounded-xl border border-slate-200 bg-slate-50 focus:outline-none focus:ring-2 focus:ring-emerald-600 active:scale-95 transition-transform"
+                                  aria-label={`Xem ảnh ${prod.name}`}
+                                  title="Chạm để xem ảnh lớn hơn"
+                                >
+                                  <img
+                                    src={prodImage.dataUrl}
+                                    alt={prod.name}
+                                    className="h-full w-full object-cover"
+                                  />
+                                </button>
+                              )}
+
+                              <div className="min-w-0 flex-1">
+                                <div className="text-sm font-semibold text-slate-900 truncate">
+                                  {prod.name}
+                                </div>
+                                <div className="mt-0.5 flex items-center gap-2 text-xs text-slate-500 flex-wrap">
+                                  <span>{prod.unit}</span>
+                                  <span aria-hidden="true">·</span>
+                                  <span>
+                                    {prod.categoryId && catNameMap.has(prod.categoryId)
+                                      ? catNameMap.get(prod.categoryId)
+                                      : 'Chưa phân nhóm'}
+                                  </span>
+                                  {!prod.isActive && (
+                                    <>
+                                      <span aria-hidden="true">·</span>
+                                      <span className="text-amber-700 font-medium">Đang ẩn</span>
+                                    </>
+                                  )}
+                                  {usedCount > 0 && (
+                                    <>
+                                      <span aria-hidden="true">·</span>
+                                      <span className="tabular-nums">Đã đặt {usedCount} đơn</span>
+                                    </>
+                                  )}
+                                </div>
+                              </div>
                             </div>
-                            <div className="mt-0.5 flex items-center gap-2 text-xs text-slate-500 flex-wrap">
-                              <span>{prod.unit}</span>
-                              <span aria-hidden="true">·</span>
-                              <span>
-                                {prod.categoryId && catNameMap.has(prod.categoryId)
-                                  ? catNameMap.get(prod.categoryId)
-                                  : 'Chưa phân nhóm'}
-                              </span>
-                              {!prod.isActive && (
-                                <>
-                                  <span aria-hidden="true">·</span>
-                                  <span className="text-amber-700 font-medium">Đang ẩn</span>
-                                </>
-                              )}
-                              {usedCount > 0 && (
-                                <>
-                                  <span aria-hidden="true">·</span>
-                                  <span className="tabular-nums">Đã đặt {usedCount} đơn</span>
-                                </>
-                              )}
+
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => setEditingProduct({...prod})}
+                                className="inline-flex h-10 w-10 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+                                aria-label={`Sửa ${prod.name}`}
+                                title="Sửa sản phẩm"
+                              >
+                                <Pencil className="h-4 w-4" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void onUpdateProduct({...prod, isActive: !prod.isActive})
+                                }
+                                className="inline-flex h-10 w-10 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+                                aria-label={prod.isActive ? `Ẩn ${prod.name}` : `Hiện ${prod.name}`}
+                                title={prod.isActive ? 'Ẩn sản phẩm' : 'Hiện lại sản phẩm'}
+                              >
+                                {prod.isActive ? (
+                                  <EyeOff className="h-4 w-4" />
+                                ) : (
+                                  <Eye className="h-4 w-4 text-emerald-700" />
+                                )}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onDeleteProduct(prod, usedCount)}
+                                className="inline-flex h-10 w-10 items-center justify-center rounded-xl text-slate-400 hover:bg-rose-50 hover:text-rose-700"
+                                aria-label={`Xóa ${prod.name}`}
+                                title="Xóa sản phẩm"
+                              >
+                                <Trash2 className="h-4 w-4" />
+                              </button>
                             </div>
                           </div>
 
-                          <div className="flex items-center gap-1 shrink-0">
+                          {/* Quick image actions (Add / Replace / Delete) directly in product management */}
+                          <div className="flex flex-wrap items-center gap-2">
                             <button
                               type="button"
-                              onClick={() => setEditingProduct({...prod})}
-                              className="inline-flex h-10 w-10 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 hover:text-slate-900"
-                              aria-label={`Sửa ${prod.name}`}
-                              title="Sửa sản phẩm"
+                              disabled={isImageBusy}
+                              onClick={() => handleTriggerImagePicker(prod.id)}
+                              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-60"
                             >
-                              <Pencil className="h-4 w-4" />
+                              <ImagePlus className="h-3.5 w-3.5 text-emerald-700" />
+                              <span>
+                                {isImageBusy
+                                  ? 'Đang xử lý ảnh...'
+                                  : prodImage
+                                    ? 'Thay ảnh'
+                                    : 'Thêm ảnh'}
+                              </span>
                             </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                void onUpdateProduct({...prod, isActive: !prod.isActive})
-                              }
-                              className="inline-flex h-10 w-10 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100 hover:text-slate-900"
-                              aria-label={prod.isActive ? `Ẩn ${prod.name}` : `Hiện ${prod.name}`}
-                              title={prod.isActive ? 'Ẩn sản phẩm' : 'Hiện lại sản phẩm'}
-                            >
-                              {prod.isActive ? (
-                                <EyeOff className="h-4 w-4" />
-                              ) : (
-                                <Eye className="h-4 w-4 text-emerald-700" />
-                              )}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => onDeleteProduct(prod, usedCount)}
-                              className="inline-flex h-10 w-10 items-center justify-center rounded-xl text-slate-400 hover:bg-rose-50 hover:text-rose-700"
-                              aria-label={`Xóa ${prod.name}`}
-                              title="Xóa sản phẩm"
-                            >
-                              <Trash2 className="h-4 w-4" />
-                            </button>
+                            {prodImage && (
+                              <button
+                                type="button"
+                                disabled={isImageBusy}
+                                onClick={() => void handleRemoveProductImage(prod.id)}
+                                className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-rose-200 bg-white px-2.5 py-1 text-xs font-medium text-rose-700 hover:bg-rose-50 disabled:opacity-60"
+                              >
+                                <span>Xóa ảnh</span>
+                              </button>
+                            )}
                           </div>
                         </div>
                       );
@@ -1110,6 +1415,13 @@ export const SuppliersView: React.FC<SuppliersViewProps> = ({
           </div>
         </form>
       </ViewportModal>
+      <ImagePreviewModal
+        open={previewTarget !== null}
+        productName={previewTarget?.productName ?? ''}
+        unit={previewTarget?.unit}
+        image={previewTarget?.image ?? null}
+        onClose={() => setPreviewTarget(null)}
+      />
     </div>
   );
 };

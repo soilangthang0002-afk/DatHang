@@ -6,7 +6,14 @@ import {
   Upload,
 } from 'lucide-react';
 import React, {useRef, useState} from 'react';
-import type {BackupPayload, Category, Order, Product, Supplier} from '../types/models';
+import type {
+  BackupPayload,
+  Category,
+  Order,
+  Product,
+  ProductImage,
+  Supplier,
+} from '../types/models';
 import {
   type BackupValidationResult,
   createBackupPayload,
@@ -21,6 +28,7 @@ interface BackupViewProps {
   categories: Category[];
   products: Product[];
   orders: Order[];
+  productImages: ProductImage[];
   onRestoreBackup: (payload: BackupPayload) => Promise<void>;
 }
 
@@ -29,6 +37,7 @@ export const BackupView: React.FC<BackupViewProps> = ({
   categories,
   products,
   orders,
+  productImages,
   onRestoreBackup,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -36,9 +45,16 @@ export const BackupView: React.FC<BackupViewProps> = ({
   const [validationResult, setValidationResult] = useState<BackupValidationResult | null>(null);
   const [confirmRestoreOpen, setConfirmRestoreOpen] = useState(false);
   const [restoreFeedback, setRestoreFeedback] = useState<string | null>(null);
+  const [restoreError, setRestoreError] = useState<string | null>(null);
 
   const handleExportBackup = () => {
-    const payload = createBackupPayload({suppliers, categories, products, orders});
+    const payload = createBackupPayload({
+      suppliers,
+      categories,
+      products,
+      orders,
+      productImages,
+    });
     const filename = downloadBackupJson(payload);
     setExportFeedback(`Đã tải xuống tệp sao lưu: ${filename}`);
   };
@@ -46,6 +62,7 @@ export const BackupView: React.FC<BackupViewProps> = ({
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     setRestoreFeedback(null);
+    setRestoreError(null);
     if (!file) return;
 
     try {
@@ -66,10 +83,18 @@ export const BackupView: React.FC<BackupViewProps> = ({
 
   const handleConfirmRestore = async () => {
     if (!validationResult?.valid || !validationResult.payload) return;
-    await onRestoreBackup(validationResult.payload);
-    setConfirmRestoreOpen(false);
-    setValidationResult(null);
-    setRestoreFeedback('Đã khôi phục toàn bộ dữ liệu từ bản sao lưu thành công.');
+    setRestoreError(null);
+    try {
+      await onRestoreBackup(validationResult.payload);
+      setConfirmRestoreOpen(false);
+      setValidationResult(null);
+      setRestoreFeedback('Đã khôi phục toàn bộ dữ liệu từ bản sao lưu thành công.');
+    } catch (err) {
+      setConfirmRestoreOpen(false);
+      setRestoreError(
+        err instanceof Error ? err.message : 'Khôi phục dữ liệu thất bại trên thiết bị này.',
+      );
+    }
   };
 
   return (
@@ -90,11 +115,12 @@ export const BackupView: React.FC<BackupViewProps> = ({
           </div>
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1">
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 pt-1">
           {[
             {label: 'Đối tác', value: suppliers.length},
             {label: 'Nhóm hàng', value: categories.length},
             {label: 'Sản phẩm', value: products.length},
+            {label: 'Ảnh sản phẩm', value: productImages.length},
             {label: 'Đơn hàng', value: orders.length},
           ].map((stat) => (
             <div
@@ -160,6 +186,13 @@ export const BackupView: React.FC<BackupViewProps> = ({
           </div>
         )}
 
+        {restoreError && (
+          <div className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-semibold text-rose-900">
+            <AlertCircle className="h-4 w-4 shrink-0 text-rose-700 mt-0.5" />
+            <span>{restoreError}</span>
+          </div>
+        )}
+
         {/* Validation Preview */}
         {validationResult && (
           <div
@@ -187,6 +220,7 @@ export const BackupView: React.FC<BackupViewProps> = ({
                       Gồm: {validationResult.summary?.suppliersCount} đối tác ·{' '}
                       {validationResult.summary?.categoriesCount} nhóm hàng ·{' '}
                       {validationResult.summary?.productsCount} sản phẩm ·{' '}
+                      {validationResult.summary?.imagesCount ?? 0} ảnh ·{' '}
                       {validationResult.summary?.ordersCount} đơn hàng
                     </p>
                   </div>
@@ -227,7 +261,7 @@ export const BackupView: React.FC<BackupViewProps> = ({
       <ConfirmDialog
         open={confirmRestoreOpen}
         title="Xác nhận ghi đè dữ liệu hiện tại?"
-        description={`Thao tác này sẽ thay thế toàn bộ đối tác, sản phẩm và đơn hàng hiện có bằng dữ liệu trong tệp sao lưu (${validationResult?.summary?.suppliersCount ?? 0} đối tác, ${validationResult?.summary?.ordersCount ?? 0} đơn hàng).`}
+        description={`Thao tác này sẽ thay thế toàn bộ đối tác, sản phẩm, ảnh sản phẩm và đơn hàng hiện có bằng dữ liệu trong tệp sao lưu (${validationResult?.summary?.suppliersCount ?? 0} đối tác, ${validationResult?.summary?.productsCount ?? 0} sản phẩm, ${validationResult?.summary?.imagesCount ?? 0} ảnh, ${validationResult?.summary?.ordersCount ?? 0} đơn hàng).`}
         confirmLabel="Xác nhận khôi phục"
         destructive
         onConfirm={() => void handleConfirmRestore()}

@@ -18,6 +18,7 @@ import type {
   OrderItemSnapshot,
   PendingEditDraft,
   Product,
+  ProductImage,
   Supplier,
 } from '../types/models';
 import {
@@ -27,11 +28,13 @@ import {
   getQuickDateOptions,
 } from '../utils/dateUtils';
 import {formatQuantityNumber} from '../utils/messageFormatter';
+import {ImagePreviewModal} from './ImagePreviewModal';
 
 interface OrderingViewProps {
   suppliers: Supplier[];
   categories: Category[];
   products: Product[];
+  productImages: ProductImage[];
   orders: Order[];
   drafts: PendingEditDraft[];
   selectedSupplierId: string | null;
@@ -78,6 +81,7 @@ export const OrderingView: React.FC<OrderingViewProps> = ({
   suppliers,
   categories,
   products,
+  productImages,
   orders,
   drafts,
   selectedSupplierId,
@@ -94,6 +98,20 @@ export const OrderingView: React.FC<OrderingViewProps> = ({
   onLoadSampleData,
 }) => {
   const dateStripRef = useRef<HTMLDivElement | null>(null);
+
+  const imageByProductId = useMemo(() => {
+    const map = new Map<string, ProductImage>();
+    for (const img of productImages) {
+      map.set(img.productId, img);
+    }
+    return map;
+  }, [productImages]);
+
+  const [previewTarget, setPreviewTarget] = useState<{
+    productName: string;
+    unit: string;
+    image: ProductImage;
+  } | null>(null);
 
   const selectedSupplier = useMemo(
     () => suppliers.find((s) => s.id === selectedSupplierId) ?? null,
@@ -781,24 +799,48 @@ export const OrderingView: React.FC<OrderingViewProps> = ({
                           {group.items.map((product) => {
                             const val = quantities[product.id] ?? '';
                             const hasVal = parseQuantityInput(val) > 0;
+                            const prodImage = imageByProductId.get(product.id);
                             return (
                               <div
                                 key={product.id}
-                                className={`flex items-center justify-between gap-3 px-4 sm:px-5 py-2.5 min-h-[60px] transition-colors ${
+                                className={`flex items-center justify-between gap-2.5 px-4 sm:px-5 py-2.5 min-h-[60px] transition-colors ${
                                   hasVal ? 'bg-emerald-50/40' : 'bg-white'
                                 }`}
                               >
-                                <label
-                                  htmlFor={`qty-${product.id}`}
-                                  className="min-w-0 flex-1 cursor-pointer py-1"
-                                >
-                                  <div className="text-sm sm:text-base font-medium text-slate-900 leading-snug">
-                                    {product.name}
-                                  </div>
-                                  <div className="text-xs text-slate-500 mt-0.5">
-                                    Đơn vị: {product.unit}
-                                  </div>
-                                </label>
+                                <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                                  {prodImage && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setPreviewTarget({
+                                          productName: product.name,
+                                          unit: product.unit,
+                                          image: prodImage,
+                                        })
+                                      }
+                                      className="h-11 w-11 sm:h-12 sm:w-12 shrink-0 overflow-hidden rounded-xl border border-slate-200 bg-slate-50 focus:outline-none focus:ring-2 focus:ring-emerald-600 active:scale-95 transition-transform"
+                                      aria-label={`Xem ảnh ${product.name}`}
+                                      title="Chạm để xem ảnh lớn hơn"
+                                    >
+                                      <img
+                                        src={prodImage.dataUrl}
+                                        alt={product.name}
+                                        className="h-full w-full object-cover"
+                                      />
+                                    </button>
+                                  )}
+                                  <label
+                                    htmlFor={`qty-${product.id}`}
+                                    className="min-w-0 flex-1 cursor-pointer py-1"
+                                  >
+                                    <div className="text-sm sm:text-base font-medium text-slate-900 leading-snug">
+                                      {product.name}
+                                    </div>
+                                    <div className="text-xs text-slate-500 mt-0.5">
+                                      Đơn vị: {product.unit}
+                                    </div>
+                                  </label>
+                                </div>
 
                                 <div className="flex items-center gap-1.5 shrink-0">
                                   <div className="relative flex items-center">
@@ -854,19 +896,43 @@ export const OrderingView: React.FC<OrderingViewProps> = ({
                           {historicalExtraItems.map((hist) => {
                             const val = quantities[hist.productId] ?? '';
                             const hasVal = parseQuantityInput(val) > 0;
+                            const histImage = imageByProductId.get(hist.productId);
                             return (
                               <div
                                 key={hist.productId}
-                                className={`flex items-center justify-between gap-3 px-4 sm:px-5 py-2.5 min-h-[60px] ${
+                                className={`flex items-center justify-between gap-2.5 px-4 sm:px-5 py-2.5 min-h-[60px] ${
                                   hasVal ? 'bg-amber-50/30' : 'bg-white'
                                 }`}
                               >
-                                <div className="min-w-0 flex-1">
-                                  <div className="text-sm font-medium text-slate-900">
-                                    {hist.productName}
-                                  </div>
-                                  <div className="text-xs text-slate-500 mt-0.5">
-                                    Đơn vị lưu lịch sử: {hist.unit}
+                                <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                                  {histImage && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setPreviewTarget({
+                                          productName: hist.productName,
+                                          unit: hist.unit,
+                                          image: histImage,
+                                        })
+                                      }
+                                      className="h-11 w-11 sm:h-12 sm:w-12 shrink-0 overflow-hidden rounded-xl border border-slate-200 bg-slate-50 focus:outline-none focus:ring-2 focus:ring-emerald-600 active:scale-95 transition-transform"
+                                      aria-label={`Xem ảnh ${hist.productName}`}
+                                      title="Chạm để xem ảnh lớn hơn"
+                                    >
+                                      <img
+                                        src={histImage.dataUrl}
+                                        alt={hist.productName}
+                                        className="h-full w-full object-cover"
+                                      />
+                                    </button>
+                                  )}
+                                  <div className="min-w-0 flex-1">
+                                    <div className="text-sm font-medium text-slate-900">
+                                      {hist.productName}
+                                    </div>
+                                    <div className="text-xs text-slate-500 mt-0.5">
+                                      Đơn vị lưu lịch sử: {hist.unit}
+                                    </div>
                                   </div>
                                 </div>
                                 <div className="flex items-center gap-1.5 shrink-0">
@@ -966,6 +1032,14 @@ export const OrderingView: React.FC<OrderingViewProps> = ({
           </>
         )}
       </section>
+
+      <ImagePreviewModal
+        open={previewTarget !== null}
+        productName={previewTarget?.productName ?? ''}
+        unit={previewTarget?.unit}
+        image={previewTarget?.image ?? null}
+        onClose={() => setPreviewTarget(null)}
+      />
     </div>
   );
 };

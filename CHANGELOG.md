@@ -1,5 +1,12 @@
 # CHANGELOG — ĐẶT HÀNG NHANH
 
+## [1.1.0] - 2026-12-12
+### Đã triển khai
+- Bổ sung ảnh đại diện cho từng sản phẩm: chọn từ thư viện Photos trên iPhone, thu nhỏ/nén JPEG và lưu bản sao độc lập trong IndexedDB (`productImages`, nâng cấp `DB_VERSION = 2` không phá hủy dữ liệu).
+- Hỗ trợ thêm, thay, xóa và chạm xem ảnh lớn hơn (`ImagePreviewModal`) trong cả màn hình Quản lý sản phẩm và Đặt hàng.
+- Xử lý rõ ràng khi hủy chọn ảnh, tệp không hợp lệ, lỗi giải mã HEIC/HEIF và lỗi đầy bộ nhớ (`QuotaExceededError`), chỉ báo lưu thành công sau khi ghi IndexedDB hoàn tất.
+- Mở rộng sao lưu & khôi phục JSON kèm ảnh sản phẩm theo `productId`, giữ tương thích ngược với tệp sao lưu cũ không chứa ảnh.
+
 ## [1.0.0] - 2026-12-12
 ### Đã triển khai
 - Khởi tạo ứng dụng web PWA tiếng Việt tối ưu cho iPhone (`vite-plugin-pwa`, manifest, icon PNG đầy đủ cho iOS Safari và Android).

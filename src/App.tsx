@@ -19,6 +19,7 @@ import {
   deleteOrderById,
   deletePendingDraft,
   deleteProductById,
+  deleteProductImage,
   deleteSupplierCascade,
   duplicateSupplierData,
   getAllData,
@@ -28,6 +29,7 @@ import {
   putOrdersBatch,
   putPendingDraft,
   putProduct,
+  putProductImage,
   putProductsBatch,
   putSupplier,
   restoreFromBackupPayload,
@@ -40,10 +42,12 @@ import type {
   OrderLanguage,
   PendingEditDraft,
   Product,
+  ProductImage,
   Supplier,
 } from './types/models';
 import {formatShortVNDate} from './utils/dateUtils';
 import {createId} from './utils/id';
+import type {ProcessedImageResult} from './utils/imageUtils';
 import {getDefaultMessageTemplate} from './utils/messageFormatter';
 import {buildSampleCatalog} from './utils/sampleData';
 
@@ -63,6 +67,7 @@ export default function App() {
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
+  const [productImages, setProductImages] = useState<ProductImage[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
   const [drafts, setDrafts] = useState<PendingEditDraft[]>([]);
 
@@ -86,6 +91,7 @@ export default function App() {
       setSuppliers(data.suppliers);
       setCategories(data.categories);
       setProducts(data.products);
+      setProductImages(data.productImages);
       setOrders(data.orders);
       setDrafts(data.drafts);
       setSelectedSupplierId((prev) => {
@@ -260,18 +266,38 @@ export default function App() {
     });
 
     const sourceProds = products.filter((p) => p.supplierId === source.id);
-    const newProds: Product[] = sourceProds.map((p, idx) => ({
-      ...p,
-      id: createId('prd'),
-      supplierId: newSupplierId,
-      categoryId: p.categoryId ? (catIdMap.get(p.categoryId) ?? null) : null,
-      createdAt: now + idx,
-    }));
+    const prodIdMap = new Map<string, string>();
+    const newProds: Product[] = sourceProds.map((p, idx) => {
+      const newProdId = createId('prd');
+      prodIdMap.set(p.id, newProdId);
+      return {
+        ...p,
+        id: newProdId,
+        supplierId: newSupplierId,
+        categoryId: p.categoryId ? (catIdMap.get(p.categoryId) ?? null) : null,
+        createdAt: now + idx,
+      };
+    });
 
-    await duplicateSupplierData(newSupplier, newCats, newProds);
+    const newImages: ProductImage[] = [];
+    for (const img of productImages) {
+      const mappedProdId = prodIdMap.get(img.productId);
+      if (mappedProdId) {
+        newImages.push({
+          ...img,
+          productId: mappedProdId,
+          updatedAt: now,
+        });
+      }
+    }
+
+    await duplicateSupplierData(newSupplier, newCats, newProds, newImages);
     setSuppliers((prev) => [...prev, newSupplier]);
     setCategories((prev) => [...prev, ...newCats]);
     setProducts((prev) => [...prev, ...newProds]);
+    if (newImages.length > 0) {
+      setProductImages((prev) => [...prev, ...newImages]);
+    }
     setSelectedSupplierId(newSupplierId);
   };
 
@@ -309,9 +335,11 @@ export default function App() {
     categoryId: string | null;
     name: string;
     unit: string;
+    initialImage?: ProcessedImageResult | null;
   }) => {
     const supProds = products.filter((p) => p.supplierId === input.supplierId);
     const maxSort = supProds.reduce((max, p) => Math.max(max, p.sortOrder), -1);
+    const now = Date.now();
     const newProd: Product = {
       id: createId('prd'),
       supplierId: input.supplierId,
@@ -320,15 +348,54 @@ export default function App() {
       unit: input.unit,
       isActive: true,
       sortOrder: maxSort + 1,
-      createdAt: Date.now(),
+      createdAt: now,
     };
     await putProduct(newProd);
     setProducts((prev) => [...prev, newProd]);
+
+    if (input.initialImage) {
+      const imageRecord: ProductImage = {
+        productId: newProd.id,
+        dataUrl: input.initialImage.dataUrl,
+        mimeType: input.initialImage.mimeType,
+        width: input.initialImage.width,
+        height: input.initialImage.height,
+        sizeBytes: input.initialImage.sizeBytes,
+        updatedAt: now,
+      };
+      await putProductImage(imageRecord);
+      setProductImages((prev) => [...prev.filter((img) => img.productId !== newProd.id), imageRecord]);
+    }
   };
 
   const handleUpdateProduct = async (product: Product) => {
     await putProduct(product);
     setProducts((prev) => prev.map((p) => (p.id === product.id ? product : p)));
+  };
+
+  const handleSaveProductImage = async (
+    productId: string,
+    processed: ProcessedImageResult,
+  ) => {
+    const imageRecord: ProductImage = {
+      productId,
+      dataUrl: processed.dataUrl,
+      mimeType: processed.mimeType,
+      width: processed.width,
+      height: processed.height,
+      sizeBytes: processed.sizeBytes,
+      updatedAt: Date.now(),
+    };
+    await putProductImage(imageRecord);
+    setProductImages((prev) => [
+      ...prev.filter((img) => img.productId !== productId),
+      imageRecord,
+    ]);
+  };
+
+  const handleDeleteProductImage = async (productId: string) => {
+    await deleteProductImage(productId);
+    setProductImages((prev) => prev.filter((img) => img.productId !== productId));
   };
 
   const handleOpenExportModal = (supplier: Supplier, ordersToExport: Order[]) => {
@@ -385,11 +452,15 @@ export default function App() {
       setDrafts((prev) => prev.filter((d) => d.id !== target.id));
     } else if (confirmState.type === 'delete-supplier') {
       const target = confirmState.supplier;
+      const deletedProductIds = new Set(
+        products.filter((p) => p.supplierId === target.id).map((p) => p.id),
+      );
       await deleteSupplierCascade(target.id);
       const remaining = suppliers.filter((s) => s.id !== target.id);
       setSuppliers(remaining);
       setCategories((prev) => prev.filter((c) => c.supplierId !== target.id));
       setProducts((prev) => prev.filter((p) => p.supplierId !== target.id));
+      setProductImages((prev) => prev.filter((img) => !deletedProductIds.has(img.productId)));
       setOrders((prev) => prev.filter((o) => o.supplierId !== target.id));
       setDrafts((prev) => prev.filter((d) => d.supplierId !== target.id));
       if (selectedSupplierId === target.id) {
@@ -407,6 +478,7 @@ export default function App() {
       const target = confirmState.product;
       await deleteProductById(target.id);
       setProducts((prev) => prev.filter((p) => p.id !== target.id));
+      setProductImages((prev) => prev.filter((img) => img.productId !== target.id));
     }
 
     setConfirmState({type: 'none'});
@@ -492,6 +564,7 @@ export default function App() {
                 suppliers={suppliers}
                 categories={categories}
                 products={products}
+                productImages={productImages}
                 orders={orders}
                 drafts={drafts}
                 selectedSupplierId={selectedSupplierId}
@@ -528,6 +601,7 @@ export default function App() {
                 suppliers={suppliers}
                 categories={categories}
                 products={products}
+                productImages={productImages}
                 orders={orders}
                 activeSupplierId={selectedSupplierId}
                 onSelectSupplier={setSelectedSupplierId}
@@ -548,6 +622,8 @@ export default function App() {
                 onDeleteProduct={(product, usedCount) =>
                   setConfirmState({type: 'delete-product', product, usedCount})
                 }
+                onSaveProductImage={handleSaveProductImage}
+                onDeleteProductImage={handleDeleteProductImage}
               />
             )}
 
@@ -557,6 +633,7 @@ export default function App() {
                 categories={categories}
                 products={products}
                 orders={orders}
+                productImages={productImages}
                 onRestoreBackup={handleRestoreBackup}
               />
             )}
