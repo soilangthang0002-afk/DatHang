@@ -1,6 +1,9 @@
 # CHANGELOG — ĐẶT HÀNG NHANH
 
 ## [1.1.0] - 2026-12-12
+Quy trình triển khai
+
+• Kết nối GitHub repository với Cloudflare Workers, kích hoạt tự động Build/Deploy khi có commit mới.
 ### Đã triển khai
 - Bổ sung ảnh đại diện cho từng sản phẩm: chọn từ thư viện Photos trên iPhone, thu nhỏ/nén JPEG và lưu bản sao độc lập trong IndexedDB (`productImages`, nâng cấp `DB_VERSION = 2` không phá hủy dữ liệu).
 - Hỗ trợ thêm, thay, xóa và chạm xem ảnh lớn hơn (`ImagePreviewModal`) trong cả màn hình Quản lý sản phẩm và Đặt hàng.
