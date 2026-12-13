@@ -1,0 +1,6 @@
+{
+  "name": "Đặt Hàng Nhanh",
+  "description": "Ứng dụng đặt hàng cá nhân nhiều nhà cung cấp theo ngày giao, hỗ trợ tiếng Việt và tiếng Séc, hoạt động offline trên iPhone.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
